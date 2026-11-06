@@ -31,6 +31,7 @@ import pandas as pd
 import matplotlib.pyplot as plt 
 import pickle
 
+from UFG_analysis import BulkViscTrap, BulkViscUniform
 # # field wiggle calibration fit
 # from contact_correlations.field_wiggle_calibration import Bamp_from_Vpp 
 
@@ -41,27 +42,10 @@ root = os.path.dirname(proj_path)
 # copy in f:\Analysis Scripts\analysis\contact_correlations
 if root not in sys.path:
 	sys.path.insert(0, root)
-
-# select data folder
-data_folder = 'contact_correlations\\heating'
-# data_folder = 'data//reanalysed'
-data_path = os.path.join(proj_path, data_folder)
-
-### files and paths
-pkl_filename = 'heating_rate_fit_results.pkl'
-pkl_file = os.path.join(proj_path, pkl_filename)
-xlsx_results_filename = 'heating_data_results.xlsx'
-xlsx_results_file = os.path.join(proj_path, xlsx_results_filename)
-metadata_filename = 'contact_correlations\\heating_metadata.xlsx'
-metadata_file = os.path.join(proj_path, metadata_filename)
-
 # Unitary Fermi Gas analysis code
-from contact_correlations.UFG_analysis import BulkViscTrap, BulkViscUniform
+
 UFG_pkl_filename = 'UFG.pkl'
 UFG_pkl_file = os.path.join(proj_path, UFG_pkl_filename)
-
-### load metadata dataframe
-# metadata = pd.read_excel(metadata_file)
 
 ### script options
 plotting = True
@@ -71,10 +55,15 @@ Load = False
 
 ##############################################
 #### add list of files to analyze here #######
-##############################################
+################################################
 
 # this selects all files that are not excluded e.g. have exclude = 0
-files =  ['2026-10-30_G_e.csv','2026-10-30_I_e.csv','2026-10-30_K_e.csv']
+files =  ['2026-10-30_G_e.csv','2026-10-30_I_e.csv',
+          '2026-10-30_K_e.csv','2026-11-03_I_e.csv', '2026-11-03_F_e.csv']
+
+colors_markers = ['midnightblue','darkmagenta','darkslategrey', "rebeccapurple", 'black']
+colors_lines = ['cornflowerblue','orchid','paleturquoise', "mediumpurple", 'darkgrey']
+freqs = [10, 5, 20, 60, 0]
 
 ### Functions
 def calc_A(B0, T, e_T, Bamp, e_Bamp):
@@ -200,9 +189,6 @@ more_plotting = ['asqzeta','C','heating']
 fitting_params = []
 runs_data_dict = {}
 
-colors_markers = ['midnightblue','darkmagenta','darkslategrey']
-colors_lines = ['cornflowerblue','orchid','paleturquoise']
-freqs = [10, 5, 20]
 # loop over files, split into runs if they are multiscans
 for i, file in enumerate(files):
     run = Data(file)

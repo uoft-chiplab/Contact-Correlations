@@ -9,12 +9,11 @@ varied, and the delay time is varied. Files are organized by
 delay time due to how MatLab outputs the .dat files.
 """
 import sys
-module_folder = 'E:\\Analysis Scripts\\analysis'
+module_folder = 'f:\\Analysis Scripts\\analysis'
 if module_folder not in sys.path:
-	sys.path.insert(0, 'E:\\Analysis Scripts\\analysis')
+	sys.path.insert(0, 'f:\\Analysis Scripts\\analysis')
 from data_class import Data
-from fit_functions import Sinc2, Lorentzian, Gaussian, \
-							Parabola, Sin, FixedSin
+from fit_functions import sinc2, parabola, FixedSin
 from scipy.optimize import curve_fit
 from library import *
 from tabulate import tabulate
@@ -25,123 +24,174 @@ import pandas as pd
 import re
 import os
 
-data_folder = os.getcwd()
+data_folder = 'F:\\Analysis Scripts\\Contact-Correlations\\wiggle_cal\\data'
 
-# run metadata
-run = os.path.split(data_folder)[-1] #'yyyy-mm-dd_A'
-wiggle_freq = 5 # kHz
-wiggle_amp = 1.8 # Vpp
-pulse_length = 10 # us
-note = ''
+files = ["2026-11-06_E_e.csv"]
 
-# parameters relevent for analysis
-regex = re.compile('2023-10-26.*.dat') # this string probably has to be adjusted for each data set
-x_name = "freq (MHz)"
-y_name = "fraction95"
-fit_func = Sinc2
-num = 500
-save_final_plot = True
+run_dir = "_and_".join([f"{f[:-4]}" for f in files])
 
-# Fixed sinusoidal function depending on given wiggle freq
-def FixedSinkHz(t, A, p, C):
-	omega = wiggle_freq/1000.0 * 2 * np.pi # kHz
-	return A*np.sin(omega*t - p) + C
+fit_func =sinc2
 
-# initalize no guesses, but fill them in if needed
-guess = [0.2, 5, 202.1]
+try:
+	os.mkdir(f"{data_folder}\\{run_dir}")
+except:
+	pass 
 
-# if this is wrong then I don't wanna be right
-fn_list = ['2023-10-26_H_e.dat', '2023-10-26_I_e.dat', '2023-10-26_J_e.dat', '2023-10-26_K_e.dat', '2023-10-26_L_e.dat', '2023-10-26_M_e.dat',\
-	'2023-10-26_O_e.dat', '2023-10-26_Q_e.dat', '2023-10-26_R_e.dat']
-time_list = [0,40,80,120,160,200,220,300,340]
-time_list = np.array(time_list)  + pulse_length/2.0
+d_list = []
+for f in files:
+	d = Data(f).data 
+	d['run'] = f[:-4]
+	d_list.append(d)
 
-popt_list = []
-perr_list = []
-B_list = []
-e_B_list = []
+data =  pd.concat(d_list, ignore_index=True)
 
-### Fit 97 transfer scans as function of frequency
-for i, file in enumerate(fn_list):
-	print(i, file)
-	res = regex.match(file)
-	if not res:
-		continue
-	    
-	# read data
-	data = Data(file, path=data_folder)
-	#fn_list.append(file)
-	
-	# get time of pulse (calculation may depend on how run was set up)
-	#time = int(res.group(1))*10 + 5
-	#time_list.append(time)
-	time = time_list[i]
-	
+
+wiggle_freq = 20 #kHz
+sin, __, __ = FixedSin(np.zeros((2,2)), wiggle_freq)
+
+if fit_func == sinc2:
+	cols = ['A','x0','sigma','C']
+else:
+	cols = ['A','x0','C']
+e_cols = [f"e_{x}" for x in cols]
+
+times = np.unique(data['time1'])
+amps = np.unique(data['amp'])
+
+amp_fits = {}
+fig, axs = plt.subplots(len(amps), len(times), figsize=(35, 4*len(amps)), sharex=True, sharey=True)
+fig2, axs2 = plt.subplots(len(amps), 1, figsize=(9, 3*len(amps)), sharex=True)
+
+if len(amps) == 1:
+	axs = np.expand_dims(axs, axis=0)
+	axs2 = np.expand_dims(axs2, axis=0)
+
+def fit_single_time(d, t, ax):
+	# fit df for a single wiggle time
+	ax.set_xlabel(f"freq (MHz), {t} ms")
+
 	# fit fraction95 vs. freq with Sinc2
-	data.fit(fit_func, names = [x_name, y_name])
-	popt_list.append(data.popt)
-	perr_list.append(data.perr)
-	
+	x, y = d['freq'], d['fraction95']
+
+	if fit_func == sinc2:
+		p0=(0.1, 44.82, 0.02, 0)
+	else:
+		# parabola, truncated x to cut off wings
+		p0 = (-0.5, 44.82, np.max(y))
+		y = y[(x < 44.87) & (x > 44.78)]
+		x = x[(x < 44.87) & (x > 44.78)]
+
+	popts, pcov = curve_fit(fit_func, x, y, p0=p0)
+	perr = np.sqrt(np.diag(pcov))
+
+	ax.plot(x, y, color="plum")
+	xfit = np.linspace(min(x), max(x), 100)
+	ax.plot(xfit, fit_func(xfit, *popts), ls='-', marker="", color="hotpink",
+					label="")
+
 	# convert peak freq to B field
-	data.B = B_from_FreqMHz(data.popt[1])
-	data.Berr = np.abs(data.B-B_from_FreqMHz(data.popt[1]+data.perr[1]))
-	B_list.append(data.B)
-	e_B_list.append(data.Berr)
+	B = B_from_FreqMHz(popts[1])
+	Berr = np.abs(B-B_from_FreqMHz(popts[1]+perr[1]))
+
+	return popts, perr, B, Berr
+
+def fit_B(time_list, B_list, e_B_list, ax, wiggle_freq, amp):
+	# fit B vs. time
+	param_bounds = [[0, 0, 0],[np.inf, 2*np.pi, np.inf]]
+	guess = [0.5, 0., 202.14]
+	popt, pcov = curve_fit(sin, time_list, B_list, sigma=e_B_list, bounds=param_bounds, p0=guess)
+	perr = np.sqrt(np.diag(pcov))
+
+	fit_params=['Amplitude','Phase','Offset']
+	parameter_table = tabulate([['Values', *popt],	['Errors', *perr]], headers=fit_params)
+	print("Field calibration:")
+	print("")
+	print(parameter_table)
+
+	# plot B vs. time
+	xx = np.linspace(np.min(time_list), np.max(time_list), 500)
+	ax.plot(xx, sin(xx, *popt), color="orchid", ls="-", marker="", label=f"{amp} Vpp")
+	ax.axhline(popt[-1], color="lightgrey", marker="", ls="--", label=f"B={popt[-1]:.3f}$\pm${perr[-1]:.3f}")
+	ax.errorbar(time_list, B_list, yerr=e_B_list, **MW_styles[0],
+						label=f"$\phi$={popt[1]:.2f}$\pm${perr[1]:.2f}\nA={popt[0]:.3f}$\pm${perr[0]:.3f}")
+	ax.set_xlabel('time [us]')
+	ax.set_ylabel('field [G]')
+	ax.ticklabel_format(style='plain', useOffset=False)
+	ax.legend(loc=0)
+
+	return popt, perr
+
+def make_dimer_df(amp, time_list, popt_list, perr_list, B_list, e_B_list):
+	# # create summary dataframe of analysis and export
+	data_dict = {'time':time_list, 'popt':popt_list, 'perr':perr_list, 'B':B_list, 'e_B':e_B_list}	
+	data_df = pd.DataFrame.from_dict(data_dict)
+	# Extract elements of popt and perr lists into their own columns
+	split_df1 = pd.DataFrame(data_df['popt'].tolist(), columns=['A','x0','sigma','C'])
+	split_df2 = pd.DataFrame(data_df['perr'].tolist(), columns = ['e_A','e_x0','e_sigma','e_C'])
+	data_df = pd.concat([data_df, split_df1], axis=1)
+	data_df = pd.concat([data_df, split_df2], axis=1)
+	data_df.drop(['popt','perr'],axis=1, inplace=True)
+
+	data_df.to_csv(f"{data_folder}\\{run_dir}\\{amp}Vpp_analysis_summary.csv")
+
+def update_Bcal_file(popt, perr, run_dir, wiggle_freq, amp):
+	# stuff result into summary csv file
+	fcal_dict = {'run':run_dir, 'wiggle_freq':wiggle_freq, 'wiggle_amp':amp, 'B_amp':popt[0], 'B_phase':popt[1], 'B_offset':popt[2],\
+				'e_B_amp':perr[0], 'e_B_phase':perr[1], 'e_B_offset':perr[2]}
+	fcal_df = pd.DataFrame.from_dict([fcal_dict])
+
+	summ_path = 'F:\\Analysis Scripts\\Contact-Correlations\\wiggle_cal\\field_cal_summary.csv'
+	summ_df = pd.read_csv(summ_path)
+
+	if summ_df['run'].str.contains(run_dir).any():
+		idx = summ_df.index[summ_df['run']==run_dir]
+		summ_df.drop(idx,inplace=True)
+		update_df = pd.concat([summ_df, fcal_df])
+	else :
+		update_df = pd.concat([summ_df, fcal_df])
+
+	pd.DataFrame.to_csv(update_df, summ_path, index=False)
+
+for i, amp in enumerate(amps):
+
+	popt_list = []
+	perr_list = []
+	B_list = []
+	e_B_list = []
+	time_list = []
+
+	amp_data = data[data['amp'] == amp]
+
+	axs[i, 0].set_ylabel(f"f95, {amp} Vpp")
+
+	for j, t in enumerate(times):
+		axs[-1, j].set_xlabel(f"freq (MHz), {t} ms")
+		d = amp_data[(amp_data['time1'] == t)]
+
+		if (len(d) == 0) or (len(d) < len(cols)):
+			print(f"skipping Vpp={amp} and t={t}")
+			continue
+
+		popts, perr, B, Berr = fit_single_time(d, t, axs[i, j])
+
+		popt_list.append(popts)
+		perr_list.append(perr)
+		B_list.append(B)
+		e_B_list.append(Berr)
+
+		time_list.append(t)
+
+	make_dimer_df(amp, time_list, popt_list, perr_list, B_list, e_B_list)
+
+	# fit B vs. time
+	popt, perr = fit_B(time_list, B_list, e_B_list, axs2[i], wiggle_freq, amp)
 	
-# create summary dataframe of analysis and export
-data_dict = {'filename':fn_list, 'time':time_list, 'popt':popt_list, 'perr':perr_list, 'B':B_list, 'e_B':e_B_list}	
-data_df = pd.DataFrame.from_dict(data_dict)
-# Extract elements of popt and perr lists into their own columns
-split_df1 = pd.DataFrame(data_df['popt'].tolist(), columns=['A','x0','sigma','C'])
-split_df2 = pd.DataFrame(data_df['perr'].tolist(), columns = ['e_A','e_x0','e_sigma','e_C'])
-data_df = pd.concat([data_df, split_df1], axis=1)
-data_df = pd.concat([data_df, split_df2], axis=1)
-data_df.drop(['popt','perr'],axis=1, inplace=True)
-data_df.to_csv(run+'_analysis_summary.csv')
+	update_Bcal_file(popt, perr, run_dir, wiggle_freq, amp)
 
-print('fitting B vs. time....')
-# fit B vs. time
-func=FixedSinkHz
-param_bounds = [[0, 0, -np.inf],[np.inf, 2*np.pi, np.inf]]
-popt, pcov = curve_fit(func, data_df['time'], data_df['B'], sigma=data_df['e_B'], bounds=param_bounds, p0=guess)
-perr = np.sqrt(np.diag(pcov))
-
-fit_params=['Amplitude','Phase','Offset']
-parameter_table = tabulate([['Values', *popt], 
-								 ['Errors', *perr]], 
-								 headers=fit_params)
-print("Field calibration:")
-print("")
-print(parameter_table)
+axs2[0].set_title(run_dir + ' ' + str(wiggle_freq) + " kHz")
 	
-# stuff result into summary csv file
-fcal_dict = {'run':run, 'wiggle_freq':wiggle_freq, 'wiggle_amp':wiggle_amp, 'B_amp':popt[0], 'B_phase':popt[1], 'B_offset':popt[2],\
-			 'e_B_amp':perr[0], 'e_B_phase':perr[1], 'e_B_offset':perr[2], 'note':note}
-fcal_df = pd.DataFrame.from_dict([fcal_dict])
+plt.figure(fig)
+plt.savefig(f"{data_folder}\\{run_dir}\\dimer_fits.png", bbox_inches='tight')
 
-summ_path = 'E:\\Analysis Scripts\\analysis\\data\\FieldWiggleCal\\field_cal_summary.csv'
-summ_df = pd.read_csv(summ_path)
-
-if summ_df['run'].str.contains(run).any():
-	idx = summ_df.index[summ_df['run']==run]
-	summ_df.drop(idx,inplace=True)
-	update_df = pd.concat([summ_df, fcal_df])
-else :
-	update_df = pd.concat([summ_df, fcal_df])
-
-pd.DataFrame.to_csv(update_df, summ_path, index=False)
-
-# plot B vs. time
-plt.figure()
-xx = np.linspace(0,
-				   np.max(data_df['time']), num)
-plt.plot(xx, func(xx, *popt), "--")
-plt.errorbar(data_df['time'],data_df['B'], 
-			 yerr=data_df['e_B'], fmt='go')
-plt.title(run + ' ' + str(wiggle_freq) + " kHz, " + str(wiggle_amp) + " Vpp field wiggle cal")
-plt.xlabel('time [us]')
-plt.ylabel('field [G]')
-if save_final_plot:
-	plt.savefig(run + ' ' + str(wiggle_freq) + ' kHz, ' + str(wiggle_amp) + ' Vpp field wiggle cal.png')
-	
-plt.show()
+plt.figure(fig2)
+plt.savefig(f"{data_folder}\\{run_dir}\\{amp}Vpp_field.png", bbox_inches='tight')
