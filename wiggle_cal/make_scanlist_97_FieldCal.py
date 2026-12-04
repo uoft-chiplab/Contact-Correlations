@@ -33,7 +33,6 @@ def generate_spectra_scanlist(trf, f0, n_peak, n_bg, max_bg_freq_in_width=2):
 	max_bg = max_bg_freq_in_width * freq_width
 	distance_from_centre = np.linspace(max_bg, freq_width, n_bg)
 	distance_from_centre[::2] = -1 * distance_from_centre[::2]
-	bg_freqs = distance_from_centre + f0
 
 	return np.sort(peak_freqs)#np.sort(np.concat([peak_freqs, bg_freqs]))
 
@@ -55,15 +54,22 @@ wait = 0.01 # ms
 vva = 2.0
 n_repeat = 1
 
+start, stop, N = 44.75, 44.89, 15 # start freq, stop freq, N points per scan
+
 ###expected phase shift based on frequency of mod (and temp etc in theory)
 # shift = 0.7/2/np.pi * 1/fs*1000 
 
 # to go in csv
-amp_drive = np.array([0.05]) # Vpp
-fs = np.array([20]) # kHz
-t = np.linspace(0.3, 0.3+1.5/20, 10)#np.array([0.16, 0.18, 0.20, 0.23, 0.24, 0.36, 0.35, 0.37, 0.46]) # ms
+amp_drive = np.array([2]) # Vpp
+fs = np.array([.05]) # kHz
+t = np.linspace(0.1,30.1, 8) # ms
+# t = np.append(t, np.linspace(t[-1]*2, t[-1]*2+1/.5, 3))
+t = np.append(t,[])
+
 ###expected time accounting for 1/2 pulse length since the dimer is formed in the middle of the pulsetime
 t_pulse = np.round(t - pulsetime/2, 2) # round to ADWin resolution of 10 us
+
+predict_peak = False # cluster points around predicted transfer peak 
 
 # add any parameters to be repeated here
 params = {"ts": t_pulse, 
@@ -104,42 +110,49 @@ for f in fs:
             plt.legend()
 
         except:
-            print("no previous calibration reference for comparison")
+            print("no previous calibration reference for comparison, setting phase to 0")
+
             sin, __, __ = FixedSinkHz(np.sin((f*2*np.pi)*t), f)
+            plt.plot(t, np.sin((f*2*np.pi)*t), marker="o", ls="", color="hotpink", label = 'Chosen Time')
+            plt.plot(t2, np.sin((f*2*np.pi)*t2), marker="", ls="-", color="hotpink")
+
+            plt.xlabel("time (ms)")
+            plt.ylabel("B (au)")
+            plt.legend()
+
+            
 
     else:
         sin, __, __ = FixedSinkHz(np.sin((f*2*np.pi)*t), f)
-
-    #generate a list of f0s based on B for each time we choose 
-    #using t because I want the f0 associated with the time that the phase shift is measured at
-    Bs = sin(t, *field_params)
-    predicted_f0s = B_to_f0(Bs)
-    # option to plot predicted f0s
-
-    #generate scanlist for each f0
-    f0slist = []   
-    for f0s in predicted_f0s:
-        f0slist.append(generate_spectra_scanlist(pulsetime*1000, f0s, 14, 3, max_bg_freq_in_width=2))
-
-    if SHOW_SCANLIST:
-        fig, ax = plt.subplots()
-        for i, fs in enumerate(f0slist):
-            ax.plot(fs, np.ones(len(fs))*(i+1), marker="o", ls="")
-        ax.set(xlabel="Frequency (MHz)", ylabel="Scan #")
 
     ####exporting scan list to excel
     pmesh = np.meshgrid(*params.values())
 
     Ps = {k:pmesh[i].flatten() for i, k in enumerate(params.keys())}
-    Ps["chargetimes"] = 1 - Ps["ts"] - pulsetime - wait
+    Ps["chargetimes"] = 35 - Ps["ts"] - pulsetime - wait
+    
+    if predict_peak:
+        #generate a list of f0s based on B for each time we choose 
+        #using t because I want the f0 associated with the time that the phase shift is measured at
+        Bs = sin(t, *field_params)
+        predicted_f0s = B_to_f0(Bs)
+        # option to plot predicted f0s
+
+        #generate scanlist for each f0
+        f0slist = []   
+        for f0s in predicted_f0s:
+            f0slist.append(np.linspace(start, stop, N)) #(generate_spectra_scanlist(pulsetime*1000, f0s, 14, 3, max_bg_freq_in_width=2))
+    else:
+        f0slist=[np.linspace(start, stop, N)]*len(Ps["chargetimes"])
+    
+    if shuffle:
+        np.random.default_rng().shuffle(f0slist)
+
     Ps["freq"] = f0slist
 
     scan_df = pd.DataFrame(Ps)
     scan_df = scan_df.explode('freq')
-    scan_df.reset_index(inplace=True)
 
-    if shuffle:
-        scan_df = scan_df.sample(frac=1)
     if n_repeat > 1:
          scan_df = scan_df.loc[scan_df.index.repeat(n_repeat)].reset_index(drop=True)
     
