@@ -27,6 +27,7 @@ import seaborn as sns
 
 df_summ = pd.read_csv('field_cal_summary.csv')
 
+plt.rcParams["font.size"] = 18
 
 # heatmap_data = df_summ.pivot(index='wiggle_amp', columns='wiggle_freq', values='B_amp')
 # heatmap_data = heatmap_data.sort_index(ascending=False)
@@ -37,12 +38,13 @@ heatmap_data = df_summ.pivot_table(
     aggfunc='mean'  # You can also use 'first', 'max', or 'median'
 )
 
-plt.figure(figsize=(8, 6))
+plt.figure(figsize=(15, 10))
 ax = sns.heatmap(
     heatmap_data,
+    annot_kws={"size": 18},
     annot=True,      # Show data values inside cells
     fmt=".3f",       # Format values to 2 decimal places
-    cmap="coolwarm", # Color palette
+    cmap="copper", # Color palette
     linewidths=0.5,  # Add lines between cells
     cbar_kws={'label': 'B Field (G)'}
 )
