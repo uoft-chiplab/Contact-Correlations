@@ -9,13 +9,11 @@ analysis or plotting, and a xlsx for viewing.
 """
 import os
 import sys
-# Analysis Scripts/
-root = os.path.dirname(os.path.dirname(os.getcwd()))
 
-# Fast-Modulation-Contact-Correlation-Project\analysis
-analysis_folder = 'f:\\Analysis Scripts\\analysis'
-if analysis_folder not in sys.path:
-	sys.path.append(analysis_folder)
+# preamble
+from base_code import dependencies # adds analysis paths to sys.path
+from base_code.settings import load_dfs, style, style_fit
+from base_code.heating import linear, zeta_and_C, get_Bamp
 
 from data_class import Data
 from library import deBroglie, deBroglie_kHz, a97, chi_sq, mK, hbar, h, kB, pi, \
@@ -55,168 +53,6 @@ def calc_A(B0, T, e_T, Bamp, e_Bamp):
 	e_dB = np.abs(deBroglie(T) - deBroglie(T+e_T)) # same
 	e_A = A*np.sqrt((e_a97/a97(B0-Bamp))**2 + (e_dB/deBroglie(T))**2)
 	return A, e_A
-
-def u_calc_A(B0, T, Bamp):
-	''' Returns A and e_A '''
-	A = deBroglie_kHz(T)/a97(B0-Bamp) #[m/m]
-
-	return A
-
-# shitty hard-coded linear fit of C/kFN vs. B field [G]
-def calc_Ca(B0, Bamp):
-	m = -2.07499885
-	b = 420.18726779
-	Ca = np.abs(m*Bamp)
-	return Ca
-
-# read description!!!
-def fix_attribute(run, attr, attr_names):
-	""" .... okay so like, if you're trying to generalize over multiscans, 
-		you need to get the freq or amplitude from the .dat file, and use that 
-		for analysis. That's what this does. It checks if those are not in the 
-		metadata, and if they are't (i.e. they're nan) then it fills that attr
-		with an entry from the .dat file, trying a list of names. """
-	if getattr(run, attr) != getattr(run, attr): # nan check
-		for name in attr_names:
-			try:
-				setattr(run, attr, run.data[name].values[0])
-				break
-			except KeyError:
-				if name != attr_names[-1]:
-					continue
-
-def analysis_for_dof_equals_two(run):
-	"""For use when dof = 2, i.e. you can't fit."""
-	# dumbest shit I've ever written
-	df1 = run.avg_data.loc[run.avg_data[run.param] == run.avg_data[run.param].min()]
-	df2 = run.avg_data.loc[run.avg_data[run.param] == run.avg_data[run.param].max()]
-	
-	run.ToTF = (df2.ToTF.iloc[0]+df1.ToTF.iloc[0])/2
-	run.e_ToTF = df1.em_ToTF.iloc[0]
-	run.EF = (df2.EF.iloc[0]+df1.EF.iloc[0])/2/h/1e3
-	run.e_EF = df1.em_EF.iloc[0]/h/1e3
-	run.kF = np.sqrt(2*mK*h*1e3*run.EF)/hbar
-	run.e_kF = (run.e_EF/run.EF)/2 * run.kF
-	run.T = (df2['T'].iloc[0]+df1['T'].iloc[0])/2*kB/h/1e3 # .T is the transpose operation... LOL
-	run.e_T = df1.em_T.iloc[0]*kB/h/1e3
-	run.Ei = df1[settings['temp_param']].iloc[0]
-	run.e_Ei = df1['em_'+settings['temp_param']].iloc[0]
-	Ef = df2[settings['temp_param']].iloc[0]
-	e_Ef = df2['em_'+settings['temp_param']].iloc[0]
-	run.N = (df2.N.iloc[0]+df1.N.iloc[0])/2
-	run.e_N = df1.em_N.iloc[0]
-	Ni = df2.N.iloc[0] # this needs to be df1?
-	e_Ni = df2.em_N.iloc[0]
-	Nf = df2.N.iloc[0]
-	e_Nf = df2.em_N.iloc[0]
-	
-	run.dof = 0
-	run.chi_sq = 1
-	
-	run.Bamp, run.e_Bamp = Bamp_from_Vpp(run.Vpp, run.freq)
-	run.lamda = np.sqrt(hbar/(mK*run.T*1e3))
-	run.A, run.e_A = calc_A(run.B, run.T, run.e_T, run.Bamp, run.e_Bamp)
-	run.Ca = calc_Ca(run.B, run.Bamp)
-	# rise over run...
-	deltax = (df2[run.param].iloc[0]-df1[run.param].iloc[0]) 
-	deltay = Ef-run.Ei
-	
-	# I think this is done right... plz check.
-	run.loss_rate = (Nf-Ni)/deltax/run.N
-	run.e_loss_rate = run.loss_rate * np.sqrt((e_Nf/Nf)**2 + (run.e_N/run.N)**2)
-	
-	run.Edot = deltay/deltax # kHz^2
-	run.e_Edot = run.Edot*np.sqrt((e_Ef/Ef)**2 + (run.e_Ei/run.Ei)**2)
-	
-	# Edot/EF**2/A**2
-	run.rate = run.Edot/run.EF**2/run.A**2
-	run.e_rate = run.rate*np.sqrt((run.e_Edot/run.Edot)**2+ \
-							 (2*run.e_EF/run.EF)**2 + (2*run.e_A/run.A)**2)
-	
-def zeta_and_C(run, slope, freq, eslope, Bamp):
-    freq = freq*1000 #kHz
-    # print(freq)
-    run = run.reset_index()
-    # print(run)
-    therm_data = run[run['time (ms)'] <= 0.1]
-    T, EF, N = therm_data[['T', 'EF', 'N']].mean()
-    # std is NaN for a single shot; treat as zero uncertainty
-    eT, eEF, eN = therm_data[['T', 'EF', 'N']].std().fillna(0)
-
-    EF = ufloat(EF, eEF)
-    T = ufloat(T, eT)
-    N = ufloat(N, eN)
-
-    EF /= 1000*h #kHz
-
-    TkHz = T*kB/h/1e3 #kHz
-
-    # EF_run = run['EFkHz']
-    # print(EF,EF_run)
-    # print(EF)
-    # print(TkHz) #around 7
-    A = u_calc_A(202.148, TkHz, Bamp) 
-    # print(A) #around 0.1
-    kF = ((2*mK*EF*h*1e3)**0.5)/hbar
-    lambda_T = deBroglie_kHz(TkHz)
-    # print(lambda_T) #around 4e-7
-    # print(kF) #around 1e8 
-    Edot = 2 * N * EF**2 #i do not think this is defined correctly.... 
-    slope = ufloat(slope, eslope)
-    heating = slope #[kHz/ms]
-    # print(slope) #around 0.1
-    # asqzeta = (kF*lambda_T)**2/(9*pi*freq**2)*Edot*A**2
-    asqzeta_rate = (kF*lambda_T)**2/(9*pi*freq**2)*slope/(A**2) 
-    asqzeta_calc2 = (slope*1000*1000) / (A**2 * hbar * (freq*1000)**2)
-    # print(asqzeta)
-    # print(asqzeta_rate)
-    # zeta propto EF * Edot, so
-    # e_zeta = asqzeta_rate*np.sqrt((e_EF/run.EF)**2+(e_Edot/Edot)**2)
-
-    pi_factors = 2/9*36*pi*(2*pi)**(3/2) #[dim]
-    fandT_factors = (freq/TkHz)**(3/2)/(lambda_T*kF)/(2*pi*freq**2) #
-    # print((freq/TkHz)**(3/2))
-    # C = pi_factors*fandT_factors*Edot/A**2 
-    # print(lambda_T*kF)
-    C_rate = pi_factors*fandT_factors*slope/A**2
-    # print(C_rate)
-    # C propto Edot/kF, so
-    # e_C = C*np.sqrt((e_kF/kF)**2+(e_Edot/Edot)**2)
-    return asqzeta_rate, C_rate, heating, asqzeta_calc2
-
-def linear(x,m,b):
-	return m*x + b
-
-def linearnooffset(x,m):
-	return m*x 
-
-def get_Bamp(freq, Vpp, run):
-    ''' Field amplitude [G] and error from the wiggle calibration table.
-        Uses an exact (freq, Vpp) match if present, else scales the first
-        entry at that freq linearly in Vpp. '''
-    fieldcals = pd.read_csv(r"wiggle_cal\field_cal_summary.csv")
-    
-    if freq == 0:
-        return 0.0, 0.0
-    # freq is in MHz, table is in kHz
-    Bdat = fieldcals[fieldcals['wiggle_freq'] == freq*1e3]
-    if Bdat.empty:
-        # no calibration at this freq: use the closest calibrated freq
-        cal_freqs = fieldcals['wiggle_freq'].unique()
-        nearest = cal_freqs[np.argmin(np.abs(cal_freqs - freq*1e3))]
-        print(f"B not calibrated at {freq*1e3:g} kHz; using nearest calibrated "
-              f"freq {nearest:g} kHz ({abs(nearest - freq*1e3):g} kHz away)")
-        Bdat = fieldcals[fieldcals['wiggle_freq'] == nearest]
-    if Vpp in Bdat['wiggle_amp'].values:
-        cal = Bdat[Bdat['wiggle_amp'] == Vpp].iloc[0]
-        return cal['B_amp'], cal['e_B_amp']
-
-    # calculate average Bamp/wiggle_amp
-    Bdat = Bdat[Bdat['B_amp']> 5e-3] #bg wiggle amp 
-    cal = np.mean(Bdat['B_amp']/Bdat['wiggle_amp'])
-    ecal = np.mean(Bdat['e_B_amp']/Bdat['wiggle_amp'])
-    # scale = Vpp/cal['wiggle_amp']
-    return cal*Vpp, ecal*Vpp # this is not a properly calculated error!!
 
 if __name__ == "__main__":
     
@@ -271,16 +107,7 @@ if __name__ == "__main__":
     params_ylabels = ['ToTF', 'T [uK]', 'EF [kHz]', 'N','E [kHz]']
     more_plotting = ['asqzeta','C','heating']
 
-    dfs = []
-    for i, file in enumerate(files):
-        run = Data(file).data
-        run['file'] = file
-        dfs.append(run)
-    dfs = pd.concat(dfs, ignore_index=True)
-
-    dfs = dfs[dfs['freq'] != 0.000005].copy()
-    # 0 kHz: Vpp does not matter, so lump all Vpps into one run
-    dfs.loc[dfs['freq'] == 0.0, 'Vpp'] = 1
+    dfs = load_dfs(files)
 
     ############## BACKGROUND HEATING ##############
     # per file: if the file has wiggle == 0 points, fit them to get that file's

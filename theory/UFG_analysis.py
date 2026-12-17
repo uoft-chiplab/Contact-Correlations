@@ -639,8 +639,8 @@ if __name__ == "__main__":
 	ax_Edot.legend()
 	
 	# generate table
-	quantities = ["Theta", "$E_F$", "$\\bar\omega$", "Drude $s$", 
-			   "Drude-$\mathcal{C}$ $s$", "$\mathcal{C}$"]
+	quantities = ["Theta", "$E_F$", "$\\bar\\omega$", "Drude $s$", 
+			   "Drude-$\\mathcal{C}$ $s$", "$\\mathcal{C}$"]
 	table = list(zip(quantities, *table_rows))
 	
 	the_table = ax_table.table(cellText=table, loc='center')
@@ -769,8 +769,8 @@ if __name__ == "__main__":
 	ax_EdotC.legend(prop={'size':legend_font_size})
 	
 	# generate table
-	quantities = ["Theta", "$E_F$", "$\\bar\omega$", "Drude $s$", 
-			   "$\mathcal{C}$"]
+	quantities = ["Theta", "$E_F$", "$\\bar\\omega$", "Drude $s$", 
+			   "$\\mathcal{C}$"]
 	table = list(zip(quantities, *table_rows))
 	
 	the_table = ax_table.table(cellText=table, loc='center')
