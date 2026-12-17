@@ -15,6 +15,11 @@ import matplotlib.pyplot as plt
 from scipy.integrate import quad, tplquad
 from scipy.optimize import root_scalar
 import os
+import sys
+# Fast-Modulation-Contact-Correlation-Project\analysis
+analysis_folder = 'f:\\Analysis Scripts\\analysis'
+if analysis_folder not in sys.path:
+	sys.path.append(analysis_folder)
 from preamble import *
 from library import plt_settings, tint_shade_color, tintshade, pi, mK, hbar
 from contact_tabulated import ContactInterpolation

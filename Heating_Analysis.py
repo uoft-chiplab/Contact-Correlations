@@ -28,8 +28,8 @@ from matplotlib.lines import Line2D
 from uncertainties import ufloat
 from uncertainties import unumpy as unp
 
-colors_markers = ["#B4B4B4", "#BD6DAF86","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE",]
-colors_lines = ["#616161","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195",]
+colors_markers = ["#B4B4B4","#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE",]
+colors_lines = ["#616161","#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#8CEBCE"]
 # fit line styles, assigned from highest to lowest Vpp at each frequency
 vpp_linestyles = ['-', '--', ':']
 vpp_markers = ['o', 's', 'v']
@@ -58,7 +58,7 @@ def calc_A(B0, T, e_T, Bamp, e_Bamp):
 
 def u_calc_A(B0, T, Bamp):
 	''' Returns A and e_A '''
-	A = deBroglie_kHz(T)/a97(B0-Bamp)
+	A = deBroglie_kHz(T)/a97(B0-Bamp) #[m/m]
 
 	return A
 
@@ -163,17 +163,18 @@ def zeta_and_C(run, slope, freq, eslope, Bamp):
     # print(kF) #around 1e8 
     Edot = 2 * N * EF**2 #i do not think this is defined correctly.... 
     slope = ufloat(slope, eslope)
-    heating = slope #/ EF**2 / A**2
+    heating = slope #[kHz/ms]
     # print(slope) #around 0.1
     # asqzeta = (kF*lambda_T)**2/(9*pi*freq**2)*Edot*A**2
-    asqzeta_rate = (kF*lambda_T)**2/(9*pi*freq**2)*slope/A**2
+    asqzeta_rate = (kF*lambda_T)**2/(9*pi*freq**2)*slope/(A**2) 
+    asqzeta_calc2 = (slope*1000*1000) / (A**2 * hbar * (freq*1000)**2)
     # print(asqzeta)
     # print(asqzeta_rate)
     # zeta propto EF * Edot, so
     # e_zeta = asqzeta_rate*np.sqrt((e_EF/run.EF)**2+(e_Edot/Edot)**2)
 
-    pi_factors = 2/9*36*pi*(2*pi)**(3/2)
-    fandT_factors = (freq/TkHz)**(3/2)/(lambda_T*kF)/(2*pi*freq**2)
+    pi_factors = 2/9*36*pi*(2*pi)**(3/2) #[dim]
+    fandT_factors = (freq/TkHz)**(3/2)/(lambda_T*kF)/(2*pi*freq**2) #
     # print((freq/TkHz)**(3/2))
     # C = pi_factors*fandT_factors*Edot/A**2 
     # print(lambda_T*kF)
@@ -181,10 +182,13 @@ def zeta_and_C(run, slope, freq, eslope, Bamp):
     # print(C_rate)
     # C propto Edot/kF, so
     # e_C = C*np.sqrt((e_kF/kF)**2+(e_Edot/Edot)**2)
-    return asqzeta_rate, C_rate, heating 
+    return asqzeta_rate, C_rate, heating, asqzeta_calc2
 
 def linear(x,m,b):
 	return m*x + b
+
+def linearnooffset(x,m):
+	return m*x 
 
 def get_Bamp(freq, Vpp, run):
     ''' Field amplitude [G] and error from the wiggle calibration table.
@@ -197,14 +201,22 @@ def get_Bamp(freq, Vpp, run):
     # freq is in MHz, table is in kHz
     Bdat = fieldcals[fieldcals['wiggle_freq'] == freq*1e3]
     if Bdat.empty:
-        print(f"B not found for {freq*1e3} kHz, using run's Bamp column")
-        return run['Bamp'].iloc[0], 0.0
+        # no calibration at this freq: use the closest calibrated freq
+        cal_freqs = fieldcals['wiggle_freq'].unique()
+        nearest = cal_freqs[np.argmin(np.abs(cal_freqs - freq*1e3))]
+        print(f"B not calibrated at {freq*1e3:g} kHz; using nearest calibrated "
+              f"freq {nearest:g} kHz ({abs(nearest - freq*1e3):g} kHz away)")
+        Bdat = fieldcals[fieldcals['wiggle_freq'] == nearest]
     if Vpp in Bdat['wiggle_amp'].values:
         cal = Bdat[Bdat['wiggle_amp'] == Vpp].iloc[0]
         return cal['B_amp'], cal['e_B_amp']
-    cal = Bdat.iloc[0]
-    scale = Vpp/cal['wiggle_amp']
-    return cal['B_amp']*scale, cal['e_B_amp']*scale
+
+    # calculate average Bamp/wiggle_amp
+    Bdat = Bdat[Bdat['B_amp']> 5e-3] #bg wiggle amp 
+    cal = np.mean(Bdat['B_amp']/Bdat['wiggle_amp'])
+    ecal = np.mean(Bdat['e_B_amp']/Bdat['wiggle_amp'])
+    # scale = Vpp/cal['wiggle_amp']
+    return cal*Vpp, ecal*Vpp # this is not a properly calculated error!!
 
 if __name__ == "__main__":
     
@@ -218,7 +230,7 @@ if __name__ == "__main__":
     # Unitary Fermi Gas analysis code
 
     UFG_pkl_filename = 'UFG.pkl'
-    UFG_pkl_file = os.path.join(proj_path, UFG_pkl_filename)
+    UFG_pkl_file = os.path.join(proj_path, 'theory', UFG_pkl_filename)
 
     ### script options
     plotting = True
@@ -233,10 +245,15 @@ if __name__ == "__main__":
             #   '2026-10-30_K_e.csv',
             #   '2026-11-03_I_e.csv', 
             #   '2026-11-03_F_e.csv',
-            '2026-12-03_N_e.csv',
-            '2026-12-03_O_e.csv',
-            '2026-12-04_C_e.csv',
-            '2026-12-04_D_e.csv'
+            # '2026-12-03_N_e.csv',
+            # '2026-12-03_O_e.csv',
+            # '2026-12-04_C_e.csv',
+            # '2026-12-04_D_e.csv'
+            '2026-12-15_G_e.csv',
+            '2026-12-15_H_e.csv',
+            '2026-12-14_O_e.csv',
+            '2026-12-14_M_e.csv',
+            '2026-12-10_N_e.csv'
             ]
     # freqs = [
     #       .010, .005, .020, 
@@ -265,6 +282,33 @@ if __name__ == "__main__":
     # 0 kHz: Vpp does not matter, so lump all Vpps into one run
     dfs.loc[dfs['freq'] == 0.0, 'Vpp'] = 1
 
+    ############## BACKGROUND HEATING ##############
+    # per file: if the file has wiggle == 0 points, fit them to get that file's
+    # background heating slope (applies to that file only); every other file
+    # uses the static default value
+    bg_default = 0.025  # kHz/ms
+    bg_by_file = {}
+    wcol = next((c for c in dfs.columns if c.lower() == 'wiggle'), None)
+    for f in dfs['file'].unique():
+        bgdat = dfs[(dfs['file'] == f) & (dfs[wcol] == 0.0)] if wcol is not None else dfs.iloc[0:0]
+        if len(bgdat) > 0:
+            bgavg = bgdat.groupby(xparam)['EkHz'].mean().reset_index()
+            poptbg, _ = curve_fit(linear, bgavg[xparam], bgavg['EkHz'], p0=[1, 0])
+            bg_by_file[f] = poptbg[0]
+            bg_freqs = ', '.join(f'{fr*1000:g}' for fr in bgdat['freq'].unique())
+            # print(f'Background heating {poptbg[0]:.3f} kHz/ms fit from {f} at {bg_freqs} kHz ')
+        else:
+            bg_by_file[f] = bg_default
+    if wcol is not None:
+        dfs = dfs[dfs[wcol] != 0.0].copy()
+    dfs['bg_heating'] = dfs['file'].map(bg_by_file)
+
+    for bgval, grp in dfs.groupby('bg_heating'):
+        label = 'fit' if bgval != bg_default else 'default'
+        print(f'Background heating {bgval:.3f} kHz/ms ({label}) subtracted from:')
+        for f, fr in grp[['file', 'freq']].drop_duplicates().sort_values(['file', 'freq']).itertuples(index=False):
+            print(f'  {f} at {fr*1000:g} kHz')
+
     ############## AVERAGING ##############
     # one row per (freq, Vpp, time): <param>_mean and <param>_sem columns
     avg = dfs.groupby(['freq', 'Vpp', xparam])[plotting_params].agg(['mean', 'sem'])
@@ -272,7 +316,7 @@ if __name__ == "__main__":
     # sem is NaN for a single shot; treat as zero
     avg = avg.fillna({c: 0 for c in avg.columns if c.endswith('_sem')}).reset_index()
     avg[['T_mean', 'T_sem']] *= 1e6
-    
+
     ############## FITTING ##############
     # one row per (freq, Vpp); fit slopes and derived quantities are ufloats
     rows = []
@@ -292,16 +336,19 @@ if __name__ == "__main__":
             row[p + '_slope'] = ufloat(popt[0], perr[0])
             row[p + '_int'] = ufloat(popt[1], perr[1])
 
-        E_slope = row['EkHz_slope']
+        bg_heating = g_raw['bg_heating'].mean()  # from the file(s) of this run
+        E_slope = row['EkHz_slope'] - bg_heating
         if freq == 0:
             row['asqzeta'], row['C'] = np.nan, np.nan
             row['heating'] = E_slope
         else:
-            row['asqzeta'], row['C'], row['heating'] = zeta_and_C(
+            row['asqzeta'], row['C'], row['heating'], row['asqzeta_calc2'] = zeta_and_C(
                 g_raw, E_slope.n, freq, E_slope.s, ufloat(Bamp, e_Bamp))
         rows.append(row)
 
     fits = pd.DataFrame(rows)
+
+    fits = fits[fits['Bamp'] > 0.03]
 
     if save == True:
         # ufloats don't export cleanly; split into value/error columns
@@ -317,10 +364,21 @@ if __name__ == "__main__":
 
         ### LOAD THEORY 
     if Load == True:
-        with open(UFG_pkl_file, 'rb') as f:  
+        # the pkl files were saved when theory/ was still named contact_correlations/,
+        # so point the old module name at the new one before unpickling
+        import theory, theory.UFG_analysis
+        sys.modules['contact_correlations'] = theory
+        sys.modules['contact_correlations.UFG_analysis'] = theory.UFG_analysis
+        with open(UFG_pkl_file, 'rb') as f:
             BVTs = pickle.load(f)
     else:
-        BVTs = []
+        nu_max = 120000
+        num = int(nu_max/1e3)
+        nus = np.linspace(100,nu_max,num)
+
+        BVT = BulkViscTrap(0.5, 14e3, (130*493*397)**(1/3) , nus, a0=-2.70e-6)
+
+        # BVTs = []
 
     ############## PLOTTING ##############		
     if plotting == True:
@@ -332,8 +390,14 @@ if __name__ == "__main__":
 
         # colour by freq; marker and linestyle by Vpp rank (highest first) within a freq
         unique_freqs = sorted(fits['freq'].unique())
-        freq_marker_map = {f: colors_markers[i] for i, f in enumerate(unique_freqs)}
-        freq_line_map = {f: colors_lines[i] for i, f in enumerate(unique_freqs)}
+        # index 0 (grey) is reserved for 0 kHz; nonzero freqs start at index 1
+        nonzero_freqs = [f for f in unique_freqs if f != 0]
+        freq_marker_map = {f: colors_markers[(i + 1) % len(colors_markers)]
+                           for i, f in enumerate(nonzero_freqs)}
+        freq_line_map = {f: colors_lines[(i + 1) % len(colors_lines)]
+                         for i, f in enumerate(nonzero_freqs)}
+        freq_marker_map[0] = colors_markers[0]
+        freq_line_map[0] = colors_lines[0]
         def style(freq, Vpp):
             Vpps = sorted(fits.loc[fits['freq'] == freq, 'Vpp'], reverse=True)
             k = Vpps.index(Vpp)
@@ -343,10 +407,21 @@ if __name__ == "__main__":
                         marker=vpp_markers[k % len(vpp_markers)],
                         ls=vpp_linestyles[k % len(vpp_linestyles)])
 
-        fig, axs = plt.subplots(2, 3, figsize=(14, 8), constrained_layout=True, sharex=True)
-        fig, ax_zetaC = plt.subplots(2,2, figsize=(14,8))
+        # 2x3 plot grid plus a dedicated narrow column on the right for the legend
+        fig = plt.figure(figsize=(16,8), constrained_layout=True)
+        gs = fig.add_gridspec(2, 4, width_ratios=[1, 1, 1, 0.6])
+        axs = np.empty((2, 3), dtype=object)
+        for i in range(2):
+            for j in range(3):
+                axs[i, j] = fig.add_subplot(gs[i, j], sharex=axs[0, 0] if (i or j) else None)
+        ax_leg = fig.add_subplot(gs[:, 3])
+        # asqzeta and C on top; heating spans the whole bottom row
+        fig2 = plt.figure(figsize=(14,8),constrained_layout=True)
+        gs2 = fig2.add_gridspec(2, 2)
         axs_flat = axs.flatten()
-        axs_zetaC_flat = ax_zetaC.flatten()
+        axs_zetaC_flat = [fig2.add_subplot(gs2[0, 0]), fig2.add_subplot(gs2[0, 1]),
+                          fig2.add_subplot(gs2[1, :])]
+        heating_name = 'Excess heating' if (dfs['bg_heating'] != 0).any() else 'Heating'
 
         ### time traces and linear fits
         legend_handles = []
@@ -363,23 +438,25 @@ if __name__ == "__main__":
                 ax.plot(xs, linear(xs, r[p + '_slope'].n, r[p + '_int'].n),
                         marker='', linestyle=st['ls'], color=st['color'])
                 if ax.get_subplotspec().is_last_row():
-                    ax.set_xlabel("Time (s)")
+                    ax.set_xlabel("Time (ms)")
                 ax.set_ylabel(params_ylabels[i])
 
             if r['freq'] == 0.0:
                 label = f"{r['freq']*1000}, EF={r['EF']:.1f}"
             else:
-                label = f"{r['freq']*1000:.02f}, {r['Vpp']}, {r['Bamp']:.3f}"
+                label = f"{r['freq']*1000:.02f}, {r['Vpp']}, {r['Bamp']*1e3:.3f}"
             legend_handles.append(Line2D([], [], marker=st['marker'], linestyle=st['ls'],
                 color=st['color'], markerfacecolor=st['mfc'], markeredgecolor=st['mec'],
                 label=label))
 
-        axs.flat[-1].axis("off")
-        axs.flat[-1].legend(handles=legend_handles, loc="center", handlelength=3,
-                            title="Freq (kHz), Vpp (V), Bamp (G)")
+        # legend sits beside the whole figure instead of taking up a subplot
+        axs.flat[-1].remove()
+        ax_leg.axis('off')
+        ax_leg.legend(handles=legend_handles, loc="center left", handlelength=3,
+                      title="Freq (kHz), Vpp (V), Bamp (mG)")
 
         ### summary: asqzeta, C, heating vs omega/EF
-        ylabels = [r'$a^2\zeta$','C',r'Heating $\dot{E}$ [EkHz/t]']
+        ylabels = [r'$a^2\zeta$ [dimless]','C [dimless]',heating_name + r' $\dot{E}$ [EkHz/ms]']
         mod = fits[fits['freq'] > 0]
         xx_all = mod['freq']*1000/mod['EF'] #kHz/kHz
         for i, plot in enumerate(more_plotting):
@@ -397,10 +474,25 @@ if __name__ == "__main__":
             if plot == 'asqzeta':
                 ax.set_xscale('log')
                 ax.set_yscale('log')
+                # Drude theory, on the same omega/EF axis as the data
+                ax.plot(BVT.nus/BVT.EF, BVT.zetaDrude, ls='-.', marker='', color='grey', 
+                        label=f'EF: {BVT.EF/1e3:.0f} kHz, ToTF: {BVT.ToTF}')
+                ax.legend()
 
-        axs_zetaC_flat.flat[-1].remove()
+                # asqzeta_calc2 on the right-hand y axis
+                ax2 = ax.twinx()
+                yy2 = mod['asqzeta_calc2'].values
+                yy2_n, yy2_s = unp.nominal_values(yy2), unp.std_devs(yy2)
+                for (_, r), x, y, ey in zip(mod.iterrows(), xx_all, yy2_n, yy2_s):
+                    if y > 0:
+                        st = style(r['freq'], r['Vpp'])
+                        ax2.errorbar(x, y, yerr=ey, marker=st['marker'], linestyle='',
+                                     color=st['color'], markerfacecolor='none',
+                                     markeredgecolor=st['color'], alpha=0.6)
+                ax2.set_yscale('log')
+                ax2.set_ylabel(r'slope/A$^2/\hbar/\omega^2$ [(JkHz)$^{-1}]$')
 
-        zero = fits.loc[fits['freq'] == 0, 'heating']
+        zero =fits.loc[fits['freq'] == 0, 'heating']
         if not zero.empty:
             y, ey = zero.iloc[0].n, zero.iloc[0].s
             ax_heating = axs_zetaC_flat[more_plotting.index('heating')]
@@ -408,3 +500,5 @@ if __name__ == "__main__":
                 color=colors_lines[0], label='0 kHz', marker="")
             ax_heating.axhspan(y-ey, y+ey, alpha=0.3, color=colors_lines[0])
             ax_heating.legend()
+
+        fig.tight_layout()
