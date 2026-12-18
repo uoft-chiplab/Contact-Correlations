@@ -28,7 +28,7 @@ data_folder = 'F:\\Analysis Scripts\\Contact-Correlations\\wiggle_cal\\data'
 
 files = [
 	# "2026-12-02_E_e.csv", 
-         "2026-12-04_B_e.csv"
+         "2024-03-28_G_e.dat"
 		 ]
 
 run_dir = "_and_".join([f"{f[:-4]}" for f in files])

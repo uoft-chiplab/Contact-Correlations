@@ -131,14 +131,48 @@ def plot_group(ax, g, r, p, st, in_fit, xparam):
     ax.plot(xs, linear(xs, r[p + '_slope'].n, r[p + '_int'].n),
             marker='', linestyle=st['ls'], color=st['color'])
 
-def get_bg_heating(dfs, xparam):
+def add_side_legend(fig, handles, title, max_width=0.4):
+    ''' Legend down the right side of fig that never squeezes the plots: it adds
+        columns, then shrinks the font, until it fits the figure height and at
+        most max_width of the figure width. The plots get the rest of the width.
+        Redone whenever the window is resized. '''
+    legend = None
+
+    def place(event=None):
+        nonlocal legend
+        for fontsize in range(11, 4, -1):
+            for ncols in range(1, 9):
+                if legend is not None:
+                    legend.remove()
+                legend = fig.legend(handles=handles, title=title, loc='center right',
+                                    ncols=ncols, fontsize=fontsize,
+                                    title_fontsize=fontsize, handlelength=3)
+                legend.set_in_layout(False)  # constrained layout must ignore it
+                box = legend.get_window_extent()
+                width = box.width / fig.bbox.width
+                fits_height = box.height <= 0.98 * fig.bbox.height
+                if fits_height or width > max_width:
+                    break
+            if fits_height and width <= max_width:
+                break
+        right = max(1 - width - 0.01, 1 - max_width)
+        if fig._suptitle is not None:  # centre the title over the plots
+            fig._suptitle.set_x(right / 2)
+        fig.get_layout_engine().set(rect=(0, 0, right, 1))
+        fig.canvas.draw_idle()
+
+    place()
+    fig.canvas.mpl_connect('resize_event', place)
+
+def get_bg_heating(dfs, xparam, bg_default=0.025):
+    ''' Returns (dfs without Wiggle == 0 rows and with a bg_heating column, title). '''
     # per file: if the file has Wiggle == 0 points, fit them for that file's background
-    # heating slope (applies to that file only); other files use the static default
-    bg_default = 0 #0.025  # kHz/ms
+    # heating slope (applies to that file only); other files use bg_default [kHz/ms]
+    wcol = next((c for c in dfs.columns if c.lower() == 'wiggle'), None)
     bg_by_file = {}
     title_lines = []
     for f in dfs['file'].unique():
-        bgdat = dfs[(dfs['file'] == f) & (dfs['Wiggle'] == 0.0)] if 'Wiggle' in dfs.columns else dfs.iloc[0:0]
+        bgdat = dfs[(dfs['file'] == f) & (dfs[wcol] == 0.0)] if wcol is not None else dfs.iloc[0:0]
         if len(bgdat) > 0:
             bgavg = bgdat.groupby(xparam)['EkHz'].mean().reset_index()
             poptbg, _ = curve_fit(linear, bgavg[xparam], bgavg['EkHz'])
@@ -148,20 +182,26 @@ def get_bg_heating(dfs, xparam):
         else:
             bg_by_file[f] = bg_default
             title_lines.append(f'{bg_default} kHz/ms default for {f}')
-    if 'Wiggle' in dfs.columns:
-        dfs = dfs[dfs['Wiggle'] != 0.0].copy()
+    if wcol is not None:
+        dfs = dfs[dfs[wcol] != 0.0].copy()
+    else:
+        dfs = dfs.copy()
     dfs['bg_heating'] = dfs['file'].map(bg_by_file)
-    title = 'Background heating: ' + '; '.join(title_lines)
+    title = 'Background heating: ' + '\n'.join(title_lines)
     print(title)
     print('Subtracted from:')
     for f, fr in dfs[['file', 'freq']].drop_duplicates().sort_values(['file', 'freq']).itertuples(index=False):
         print(f'  {f} at {fr*1000:g} kHz  (bg {bg_by_file[f]:.3f} kHz/ms)')
 
-    return title
+    return dfs, title
 
-def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating):
+def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating, bg_default=0.025):
+    ''' If dfs already has a 'bg_heating' column (from get_bg_heating), it is used as is. '''
     if subtract_bg_heating:
-        title = get_bg_heating(dfs, xparam)
+        if 'bg_heating' in dfs.columns:
+            title = 'Background heating subtracted'
+        else:
+            dfs, title = get_bg_heating(dfs, xparam, bg_default)
     else:
         title ="background heating not subtracted"
 
@@ -169,6 +209,8 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating):
     for keys, g_avg in avg.groupby(group_cols):
         key = dict(zip(group_cols, keys))
         g_raw = dfs[(dfs[group_cols] == pd.Series(key)).all(axis=1)]
+        if g_raw.empty:  # e.g. background-only points removed from dfs
+            continue
         first = g_avg.sort_values(xparam).iloc[0]
 
         row = {'file': g_raw['file'].iloc[0], **key,
@@ -193,9 +235,9 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating):
                 E_slope = E_slope - g_raw['bg_heating'].mean()
 
             if freq == 0:
-                row['asqzeta'], row['C'], row['heating']= np.nan, np.nan, E_slope
+                row['asqzeta'], row['C'], row['heating'], row['asqzeta_calc2'] = np.nan, np.nan, E_slope, np.nan
             else:
-                row['asqzeta'], row['C'], row['heating'], _ = zeta_and_C(
+                row['asqzeta'], row['C'], row['heating'], row['asqzeta_calc2'] = zeta_and_C(
                     g_raw, E_slope.n, freq, E_slope.s, ufloat(Bamp, e_Bamp))
         else:
             row['odt1'] = g_raw['odt1'].iloc[0]
@@ -211,13 +253,23 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating):
     if "odt" not in plot_param:
         unique_vals = sorted(fits.loc[fits['freq'] != 0, plot_param].unique())
         legend_title = "Freq (kHz), Vpp (V), Bamp (mG)"
+        if len(group_cols) > 1:
+            plot_param2 = group_cols[1]
+            unique_vals2 = sorted(fits.loc[fits['freq'] != 0, plot_param2].unique())
+
     else:
         unique_vals = sorted(fits[plot_param].unique())
         legend_title = "EF (kHz), ODT1, ODT2"
         
-    fig, axs = plt.subplots(2, 3, figsize=(14, 8), constrained_layout=True, sharex=True)
-    axs_flat = axs.flatten()
-    plot_axs = axs_flat[:len(plotting_params)]
+    # 3 plots on top, 2 wider plots below; the legend is placed by add_side_legend
+    # dpi=100 overrides the global 300 (from library), at which the text is too big for
+    # the window: constrained_layout then gives up and the legend covers the plots
+    fig = plt.figure(figsize=(17, 9), dpi=100, constrained_layout=True)
+    gs = fig.add_gridspec(2, 6)
+    slots = [gs[0, 0:2], gs[0, 2:4], gs[0, 4:6], gs[1, 0:3], gs[1, 3:6]]
+    plot_axs = []
+    for slot in slots[:len(plotting_params)]:
+        plot_axs.append(fig.add_subplot(slot, sharex=plot_axs[0] if plot_axs else None))
 
     legend_handles = []
     for _, r in fits.iterrows():
@@ -225,8 +277,11 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating):
             st = style(0, 0, bg=True)
             label = f"background, EF = {r['EF']:.1f}"
         else:
-            st = style(unique_vals.index(r[plot_param]), 0, bg=False)
-
+            # vary marker/linestyle by Vpp rank (highest first) within a freq
+            if len(group_cols) > 1:
+                st = style(unique_vals.index(r[plot_param]), unique_vals2.index(r[plot_param2]), bg=False)
+            else:
+                st = style(unique_vals.index(r[plot_param]), 0, bg=False)
             if "odt" not in plot_param:
                 label = f"{r['freq']*1000:.02f}, {r['Vpp']}, {r['Bamp']*1e3:.3f}"
             else:
@@ -242,11 +297,12 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating):
             color=st['color'], markerfacecolor=st['mfc'], markeredgecolor=st['mec'],
             label=label))
 
-    axs_flat[-1].axis("off")
-    axs_flat[-1].legend(handles=legend_handles, loc="center", handlelength=3,
-                        title=legend_title)
+    for ax, ylabel in zip(plot_axs, params_ylabels):
+        ax.set_ylabel(ylabel)
+        ax.tick_params(labelbottom=True)  # sharex hides tick labels on the top row
+        ax.set_xlabel("Time (ms)")
 
-
-    fig.suptitle(title)
+    fig.suptitle(title, fontsize=12)
+    add_side_legend(fig, legend_handles, legend_title)
 
     return fits, unique_vals

@@ -1,5 +1,5 @@
 """
-plot heating rate vs B wiggle amplitude
+plot heating rate vs B wiggle amplitude for varying ODT evap set points
 """
 from base_code import dependencies # adds analysis paths to sys.path
 from base_code.settings import load_dfs, style

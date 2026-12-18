@@ -35,14 +35,12 @@ more_plotting = ['asqzeta','C','heating']
 dfs = load_dfs(files)
 dfs = dfs[~((dfs['Vpp']==1.6)&(dfs['time (ms)']==30.0))]
 
-t_fit_max = 180  # ms; points at or after this are plotted but not fit
-
 avg = avg_df(dfs, group_by, xparam)
 
 yname = 'heating_subtracted'
 
 ############## FITTING ##############
-fits, unique_Vpps = heating_fit(dfs, avg, group_by, xparam, t_fit_max, subtract_bg_heating=True)	
+fits, unique_Vpps = heating_fit(dfs, avg, group_by, xparam, t_fit_max, subtract_bg_heating=False)	
 
 ### summary: asqzeta, C, heating vs omega/EF
 fig, ax_zetaC = plt.subplots(3, 1, figsize=(10,10), sharex=True)
@@ -51,7 +49,7 @@ axs_zetaC_flat = ax_zetaC.flatten()
 
 mod = fits[(fits['freq'] > 0)]
 
-fitmod = fits[(fits['freq'] > 0) & (fits['Vpp'] < 2.5)]
+fitmod = fits[(fits['freq'] > 0) & (fits['Vpp'] < 2)]
 xxfit = fitmod['Bamp']**2
 yyfit, yyfit_n = unp.nominal_values(fitmod['heating'].values), unp.std_devs(fitmod['heating'].values)
 
@@ -94,13 +92,15 @@ yy = mod['asqzeta'].values
 
 yy_n, yy_s = unp.nominal_values(yy), unp.std_devs(yy)
 
-for (_, r), x, ex, y, ey in zip(mod.iterrows(), xx_all, exx, yy_n, yy_s):
+for i, ((_, r), x, ex, y, ey) in enumerate(zip(mod.iterrows(), xx_all, exx, yy_n, yy_s)):
+    # if i == 0:      # skip the first data point
+    #     continue
     if y > 0:
         if r['freq'] == 0:
             st = style(0, 0, bg=True)
         else:
             st = style(unique_Vpps.index(r['Vpp']), 0, bg=False)
-        axs_zetaC_flat[2].errorbar(x, y, yerr=ey, xerr = ex, marker=st['marker'], linestyle='',
+        axs_zetaC_flat[2].errorbar(x, y, yerr=ey, xerr=ex, marker=st['marker'], linestyle='',
                     color=st['color'], markerfacecolor=st['mfc'],
                     markeredgecolor=st['mec'])
 
@@ -113,6 +113,7 @@ axs_zetaC_flat[1].set_ylabel(r'$\dot{E}$ Residuals [kHz/ms]')
 axs_zetaC_flat[2].set_ylabel(r'$a^2\zeta$')
 
 axs_zetaC_flat[2].set(xlabel=r'$A^2$ (G)$^2$')
+# axs_zetaC_flat[0].set(xlabel=r'$A^2$ (G)$^2$')
 
 fig.tight_layout()
 

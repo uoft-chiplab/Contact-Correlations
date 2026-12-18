@@ -20,8 +20,8 @@ plt.rcParams.update({"figure.figsize": [12,6],
                         "font.size": 16,
                         "errorbar.capsize": 0})
 
-colors_markers = ["#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE","#8CE264",]
-colors_lines = ["#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#6FB64E"]
+colors_markers = ["#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE","#8CE264","#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE","#8CE264",]
+colors_lines = ["#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#6FB64E","#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#6FB64E"]
 
 bg_color_marker = "#B4B4B4"
 bg_color_line = "#616161"
@@ -64,7 +64,13 @@ def load_dfs(files):
         # specify background points and remove points at low frequency
         dfs = dfs[dfs['freq'] != 0.000005].copy()
         # set Vpp and frequency for bg runs to 0
-        dfs.loc[dfs['Vpp'] < 0.3, 'freq'] = 0.0 # set background frequency to 0 since legend is ordered by freqs
+
+        if ("Wiggle" in dfs.columns):
+            dfs = dfs.rename(columns={"Wiggle":"wiggle"})
+        if ("bg" in dfs.columns):
+            dfs = dfs.rename(columns={"bg":"wiggle"})
+        if ("wiggle" in dfs.columns):
+            dfs.loc[dfs['wiggle'] == 0, 'freq'] = 0.0
         dfs.loc[dfs['freq'] == 0.0, 'Vpp'] = 0
 
     # rename ballistic data to have same names as unitary
@@ -102,8 +108,8 @@ def style(i1, i2, bg):
         mfc = colors_markers[i1]
         return dict(color=colors_lines[i1], mfc=mfc,
                     mec=tint_shade_color(mfc, 0.6),
-                    marker=markers[i2],
-                    ls=linestyles[i2])
+                    marker=markers[i2 % len(markers)],
+                    ls=linestyles[i2 % len(linestyles)])
 
 def style_fit(i):
     
