@@ -13,7 +13,7 @@ from base_code.settings import style
 
 plotting_params = ['ToTF', 'T', 'EFkHz', 'N', 'EkHz']
 params_ylabels = ['ToTF', 'T [uK]', 'EF [kHz]', 'N','E [kHz]']
-more_plotting = ['asqzeta', 'C', 'heating']
+more_plotting = ['asqzeta', 'heating_norm', 'heating']
 
 # fit functions
 
@@ -27,6 +27,9 @@ def quadratic(x, a):
     return a*x**2
 
 def sat_fit(x,a, x0):
+    return a*(1 - np.exp(-x/x0))
+
+def sat_fit_sq(x,a, x0):
     return a*(1 - np.exp(-x**2/x0**2))
 
 ### Functions
@@ -44,7 +47,8 @@ def calc_Ca(B0, Bamp):
 	Ca = np.abs(m*Bamp)
 	return Ca
 
-def zeta_and_C(run, slope, freq, eslope, Bamp):
+def zeta_and_C(run, slope, freq, Bamp):
+    # slope, Bamp given as ufloats
     freq = freq*1000 #kHz
     # print(freq)
     run = run.reset_index()
@@ -66,8 +70,8 @@ def zeta_and_C(run, slope, freq, eslope, Bamp):
     # print(A) #around 0.1
     kF = ((2*mK*EF*h*1e3)**0.5)/hbar
     lambda_T = deBroglie_kHz(TkHz)
-    slope = ufloat(slope, eslope)
-    heating = slope #[kHz/ms]
+
+    heating = slope #[kHz/ms], normalize Bamp by ~linear response limit
     asqzeta_rate = (kF*lambda_T)**2/(9*pi*freq**2)*slope/(A**2) 
     asqzeta_calc2 = (slope*1000*1000) / (A**2 * hbar * (freq*1000)**2)
 
@@ -81,6 +85,7 @@ def get_Bamp(freq, Vpp, run):
         Uses an exact (freq, Vpp) match if present, else scales the first
         entry at that freq linearly in Vpp. '''
     fieldcals = pd.read_csv(r"wiggle_cal\field_cal_summary.csv")
+    fieldcals = fieldcals[fieldcals['wiggle_freq'] != 100.0] #drop bad 100 kHz fit
     
     if freq == 0:
         return 0.0, 0.0
@@ -90,6 +95,8 @@ def get_Bamp(freq, Vpp, run):
         # no calibration at this freq: use the closest calibrated freq
         cal_freqs = fieldcals['wiggle_freq'].unique()
         nearest = cal_freqs[np.argmin(np.abs(cal_freqs - freq*1e3))]
+        if freq == 5/1e3:
+            nearest = 2.5
         print(f"B not calibrated at {freq*1e3:g} kHz; using nearest calibrated "
               f"freq {nearest:g} kHz ({abs(nearest - freq*1e3):g} kHz away)")
         Bdat = fieldcals[fieldcals['wiggle_freq'] == nearest]
@@ -131,69 +138,121 @@ def plot_group(ax, g, r, p, st, in_fit, xparam):
     ax.plot(xs, linear(xs, r[p + '_slope'].n, r[p + '_int'].n),
             marker='', linestyle=st['ls'], color=st['color'])
 
-def add_side_legend(fig, handles, title, max_width=0.4):
-    ''' Legend down the right side of fig that never squeezes the plots: it adds
-        columns, then shrinks the font, until it fits the figure height and at
-        most max_width of the figure width. The plots get the rest of the width.
-        Redone whenever the window is resized. '''
+def add_side_legend(fig, handles, title, fontsize=14):
+    ''' Legend to the right of the plots, for a figure using constrained layout.
+        loc='outside right' makes the layout reserve the legend's width, so the
+        plots shrink to make room instead of being covered. Columns are added
+        until the legend fits the figure height; redone when the window resizes. '''
     legend = None
 
     def place(event=None):
         nonlocal legend
-        for fontsize in range(11, 4, -1):
-            for ncols in range(1, 9):
-                if legend is not None:
-                    legend.remove()
-                legend = fig.legend(handles=handles, title=title, loc='center right',
-                                    ncols=ncols, fontsize=fontsize,
-                                    title_fontsize=fontsize, handlelength=3)
-                legend.set_in_layout(False)  # constrained layout must ignore it
-                box = legend.get_window_extent()
-                width = box.width / fig.bbox.width
-                fits_height = box.height <= 0.98 * fig.bbox.height
-                if fits_height or width > max_width:
-                    break
-            if fits_height and width <= max_width:
+        for ncols in range(1, 9):
+            if legend is not None:
+                legend.remove()
+            legend = fig.legend(handles=handles, title=title, loc='outside right lower',
+                                ncols=ncols, fontsize=fontsize,
+                                title_fontsize=fontsize, handlelength=3)
+            if legend.get_window_extent().height <= 0.98 * fig.bbox.height:
                 break
-        right = max(1 - width - 0.01, 1 - max_width)
-        if fig._suptitle is not None:  # centre the title over the plots
-            fig._suptitle.set_x(right / 2)
-        fig.get_layout_engine().set(rect=(0, 0, right, 1))
-        fig.canvas.draw_idle()
+        if event is not None:
+            fig.canvas.draw_idle()
 
     place()
     fig.canvas.mpl_connect('resize_event', place)
 
-def get_bg_heating(dfs, xparam, bg_default=0.025):
-    ''' Returns (dfs without Wiggle == 0 rows and with a bg_heating column, title). '''
+def get_bg_heating(dfs, xparam, bg_default=0.025, bg_N_default=-70):
+    ''' Returns (dfs without Wiggle == 0 rows and with bg_heating and bg_Nloss columns, title).
+        bg_Nloss is the number slope [1/ms] of the Wiggle == 0 points (bg_N_default if none). '''
     # per file: if the file has Wiggle == 0 points, fit them for that file's background
     # heating slope (applies to that file only); other files use bg_default [kHz/ms]
     wcol = next((c for c in dfs.columns if c.lower() == 'wiggle'), None)
     bg_by_file = {}
+    bgN_by_file = {}
+    bgerr_by_file = {}   # fit errors on the Wiggle == 0 slopes (0 for defaults)
+    bgNerr_by_file = {}
     title_lines = []
     for f in dfs['file'].unique():
         bgdat = dfs[(dfs['file'] == f) & (dfs[wcol] == 0.0)] if wcol is not None else dfs.iloc[0:0]
         if len(bgdat) > 0:
             bgavg = bgdat.groupby(xparam)['EkHz'].mean().reset_index()
-            poptbg, _ = curve_fit(linear, bgavg[xparam], bgavg['EkHz'])
+            poptbg, pcovbg = curve_fit(linear, bgavg[xparam], bgavg['EkHz'])
             bg_by_file[f] = poptbg[0]
+            bgerr_by_file[f] = np.sqrt(pcovbg[0, 0])
+            bgN = bgdat.groupby(xparam)['N'].mean().reset_index()
+            poptN, pcovN = curve_fit(linear, bgN[xparam], bgN['N'])
+            bgN_by_file[f] = poptN[0]
+            bgNerr_by_file[f] = np.sqrt(pcovN[0, 0])
             bg_freqs = ', '.join(f'{fr*1000:g}' for fr in bgdat['freq'].unique())
             title_lines.append(f'{poptbg[0]:.3f} kHz/ms fit from {f} at {bg_freqs} kHz')
         else:
             bg_by_file[f] = bg_default
+            bgN_by_file[f] = bg_N_default
+            bgerr_by_file[f] = bgNerr_by_file[f] = 0.0
             title_lines.append(f'{bg_default} kHz/ms default for {f}')
     if wcol is not None:
         dfs = dfs[dfs[wcol] != 0.0].copy()
     else:
         dfs = dfs.copy()
     dfs['bg_heating'] = dfs['file'].map(bg_by_file)
+    dfs['bg_Nloss'] = dfs['file'].map(bgN_by_file)
+    dfs['bg_heating_err'] = dfs['file'].map(bgerr_by_file)
+    dfs['bg_Nloss_err'] = dfs['file'].map(bgNerr_by_file)
     title = 'Background heating: ' + '\n'.join(title_lines)
-    print(title)
-    print('Subtracted from:')
+    # print(title)
+    print('Background heating subtraction:')
     for f, fr in dfs[['file', 'freq']].drop_duplicates().sort_values(['file', 'freq']).itertuples(index=False):
         print(f'  {f} at {fr*1000:g} kHz  (bg {bg_by_file[f]:.3f} kHz/ms)')
+    print('Background atom loss subtraction:')
+    for f, fr in dfs[['file', 'freq']].drop_duplicates().sort_values(['file', 'freq']).itertuples(index=False):
+        print(f'  {f} at {fr*1000:g} kHz  (bg {bgN_by_file[f]:.3f} N/ms)')
 
     return dfs, title
+
+def bg_time_traces(dfs, xparam, t_fit_max=np.inf):
+    ''' Time-trace figure like the one from heating_fit, but for the Wiggle == 0 points
+        only, one colour per file, with each file's linear fits. Call on the dfs from
+        load_dfs, before get_bg_heating drops those rows. Returns (fig, fits dataframe). '''
+    wcol = next((c for c in dfs.columns if c.lower() == 'wiggle'), None)
+    bgdfs = dfs[dfs[wcol] == 0.0] if wcol is not None else dfs.iloc[0:0]
+    if bgdfs.empty:
+        print('No Wiggle == 0 points to plot')
+        return None, pd.DataFrame()
+    bgavg = avg_df(bgdfs, ['file'], xparam)
+
+    fig = plt.figure(figsize=(17, 9), dpi=100, constrained_layout=True)
+    gs = fig.add_gridspec(2, 6)
+    slots = [gs[0, 0:2], gs[0, 2:4], gs[0, 4:6], gs[1, 0:3], gs[1, 3:6]]
+    axs = []
+    for slot in slots[:len(plotting_params)]:
+        axs.append(fig.add_subplot(slot, sharex=axs[0] if axs else None))
+
+    rows, handles = [], []
+    for i, (f, g) in enumerate(bgavg.groupby('file')):
+        g = g.sort_values(xparam)
+        in_fit = g[xparam] < t_fit_max
+        row = {'file': f}
+        for p in plotting_params:
+            popt, pcov = curve_fit(linear, g.loc[in_fit, xparam], g.loc[in_fit, p + '_mean'], p0=[1, 0])
+            perr = np.sqrt(np.diag(pcov))
+            row[p + '_slope'] = ufloat(popt[0], perr[0])
+            row[p + '_int'] = ufloat(popt[1], perr[1])
+        rows.append(row)
+
+        st = style(i, 0, bg=False)
+        for ax, p in zip(axs, plotting_params):
+            plot_group(ax, g, row, p, st, in_fit, xparam)
+        handles.append(Line2D([], [], marker=st['marker'], linestyle=st['ls'],
+            color=st['color'], markerfacecolor=st['mfc'], markeredgecolor=st['mec'],
+            label=f"{f}: E {row['EkHz_slope'].n:.3f} kHz/ms, N {row['N_slope'].n:.1f}/ms"))
+
+    for ax, ylabel in zip(axs, params_ylabels):
+        ax.set_ylabel(ylabel)
+        ax.tick_params(labelbottom=True)
+        ax.set_xlabel("Time (ms)")
+    fig.suptitle('Background (Wiggle = 0) only', fontsize=16)
+    add_side_legend(fig, handles, 'File, background slopes')
+    return fig, pd.DataFrame(rows)
 
 def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating, bg_default=0.025):
     ''' If dfs already has a 'bg_heating' column (from get_bg_heating), it is used as is. '''
@@ -225,20 +284,31 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating, bg
             row[p + '_int'] = ufloat(popt[1], perr[1])
 
         E_slope = row['EkHz_slope']
+        N_slope = row['N_slope']
 
         if 'freq' in key:
             freq, Vpp = key['freq'], key['Vpp']
             Bamp, e_Bamp = get_Bamp(freq, Vpp, g_raw)
             row['Bamp'], row['e_Bamp'] = Bamp, e_Bamp
 
+            # atom loss (N slope, background not subtracted), atoms/ms and %/ms of fitted N0
+            row['atom_loss'] = N_slope
+            row['atom_loss_pct'] = N_slope/row['N_int']*100
+
             if subtract_bg_heating:
                 E_slope = E_slope - g_raw['bg_heating'].mean()
+                N_slope = N_slope - g_raw['bg_Nloss'].mean()
+            # excess atom loss (background N slope subtracted), atoms/ms and %/ms
+            row['excess_atom_loss'] = N_slope
+            row['excess_atom_loss_pct'] = N_slope/row['N_int']*100
+            row['Nloss'] = row['excess_atom_loss_pct']  # what the summary plot uses
 
             if freq == 0:
-                row['asqzeta'], row['C'], row['heating'], row['asqzeta_calc2'] = np.nan, np.nan, E_slope, np.nan
+                row['asqzeta'], row['C'], row['heating'], row['asqzeta_calc2'], row['heating_norm'] = np.nan, np.nan, E_slope, np.nan, np.nan  # Bamp = 0, can't normalize
             else:
                 row['asqzeta'], row['C'], row['heating'], row['asqzeta_calc2'] = zeta_and_C(
-                    g_raw, E_slope.n, freq, E_slope.s, ufloat(Bamp, e_Bamp))
+                    g_raw, E_slope, freq, ufloat(Bamp, e_Bamp))
+                row['heating_norm'] = E_slope/(ufloat(Bamp, e_Bamp)/0.05)**2
         else:
             row['odt1'] = g_raw['odt1'].iloc[0]
             row['odt2'] = g_raw['odt2'].iloc[0]
@@ -284,6 +354,8 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating, bg
                 st = style(unique_vals.index(r[plot_param]), 0, bg=False)
             if "odt" not in plot_param:
                 label = f"{r['freq']*1000:.02f}, {r['Vpp']}, {r['Bamp']*1e3:.3f}"
+                if plot_param in ('file', 'trap'):  # grouped by it first: say which
+                    label = f"{r[plot_param]}: {label}"
             else:
                 label = f"{r['EF']:.1f}, {r['odt1']}, {r['odt2']}"
         
@@ -302,7 +374,7 @@ def heating_fit(dfs, avg, group_cols, xparam, t_fit_max, subtract_bg_heating, bg
         ax.tick_params(labelbottom=True)  # sharex hides tick labels on the top row
         ax.set_xlabel("Time (ms)")
 
-    fig.suptitle(title, fontsize=12)
+    fig.suptitle(title, fontsize=16)
     add_side_legend(fig, legend_handles, legend_title)
 
     return fits, unique_vals

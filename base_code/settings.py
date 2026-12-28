@@ -20,14 +20,14 @@ plt.rcParams.update({"figure.figsize": [12,6],
                         "font.size": 16,
                         "errorbar.capsize": 0})
 
-colors_markers = ["#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE","#8CE264","#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE","#8CE264",]
-colors_lines = ["#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#6FB64E","#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#6FB64E"]
+colors_markers = ["#EB8C8C", "#8CE264","#C093B8","#E7B26C","#ADBCDB","#B89BDA","#E8F18E","#8CEBCE","#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE","#8CE264","#EB8C8C", "#C093B8","#B89BDA","#ADBCDB","#E7B26C","#E8F18E","#8CEBCE","#8CE264"]
+colors_lines = ["#EB6363","#6FB64E","#EE49D2","#C48028","#7094E2","#8E3CEB","#BFCA44","#55B195","#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#6FB64E","#EB6363","#EE49D2","#8E3CEB","#7094E2","#C48028","#BFCA44","#55B195","#6FB64E"]
 
 bg_color_marker = "#B4B4B4"
 bg_color_line = "#616161"
 # fit line styles, assigned from highest to lowest Vpp at each frequency
 linestyles = ['-', '--', ':']
-markers = ['o', 's', 'v']
+markers = ['o', 's', 'v', 'd','X','<','>']
 
 fit_color_markers =  ["#5A5077","#9EAFD3","#E1E3E7"]
 fit_color_lines =  ["#443964","#738BBD","#C4CBDB"]
